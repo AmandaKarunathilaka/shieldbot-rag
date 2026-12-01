@@ -41,12 +41,17 @@ ADVICE_ONLY = ("I can't give personal financial or investment advice, such as wh
                f"{H}, can help with your situation. I'm happy to explain how any of our plans work: just ask.")
 COMPLAINT_ONLY = ("I'm sorry this has not been resolved. To speak to a person who can help, please call Customer Care "
                   f"on {H}, email {config.CARE_EMAIL}, or visit your nearest branch.")
+COMPLEX_ONLY = ("Every case is different, so a member of our team needs to look at yours. Please call our hotline "
+                f"on {H}, email {config.CARE_EMAIL}, or visit your nearest branch, and have your policy number ready.")
 STAFF_ONLY = "Staff mode is only available to staff logins. Please switch the mode back to Customer."
 ERROR = "Sorry, I am having trouble right now. Please try again in a minute."
 
 ADVICE_NOTE = ("\n\n*I can explain our products, but I can't give personal financial or investment advice. "
                "For advice on your own situation, please speak to a licensed financial advisor "
                f"or one of our agents (hotline {H}).*")
+COMPLEX_NOTE = ("\n\n*Every case is different, so a member of our team should check yours. Please call our "
+                f"hotline on {H}, email {config.CARE_EMAIL}, or visit your nearest branch with your policy number.*")
+DONT_KNOW_HOTLINE = f"\n\nPlease call our hotline on {H} or visit your nearest branch, and our team will help you."
 COMPLAINT_NOTE = ("\n\n*I'm sorry about this. To speak to a person, please call Customer Care on "
                   f"{H}, email {config.CARE_EMAIL}, or visit your nearest branch.*")
 
@@ -113,7 +118,8 @@ def rewrite_question(question: str, history) -> str:
 
 class Triage(BaseModel):
     """A form the AI fills in after reading the question."""
-    category: Literal["insurance", "complaint", "financial_advice", "internal_info", "greeting", "out_of_scope"] = Field(
+    category: Literal["insurance", "complaint", "complex_case", "financial_advice", "internal_info",
+                      "greeting", "out_of_scope"] = Field(
         description="Which kind of message this is")
 
 
@@ -123,8 +129,16 @@ Choose exactly one category:
   premiums, waiting periods, excess, claims, documents, payments, cancellations, refunds, branches, contact details.
   Asking which plan covers something, or what a plan costs, is insurance.
   Branch locations and opening hours, phone numbers, email, the Shield App and ways to pay are insurance too.
+  Asking whether we offer a kind of insurance (pet, crop, cyber, marine...) is insurance: the documents decide.
   Examples: "Is the Jaffna branch open on Saturday?" -> insurance. "My car was stolen, what do I do?" -> insurance.
+  "Do you offer pet insurance?" -> insurance.
 - complaint: the customer is unhappy, wants to complain or escalate, or says a problem was not solved.
+- complex_case: the customer needs a decision about THEIR OWN policy or claim that a person must make: a claim that was
+  rejected, reduced or delayed and they disagree, a dispute, legal action or lawyers, a fraud accusation, or anything that
+  needs their own records (the status of their claim, changes to their specific policy).
+  Asking how a process works in general is insurance, not complex_case.
+  Examples: "My health claim was rejected and I think it is unfair" -> complex_case.
+  "What is the status of my claim?" -> complex_case. "My car was stolen. What should I do?" -> insurance.
 - financial_advice: asks what they personally SHOULD do with their money: whether to buy, which investment is better,
   comparing our products with bank deposits, shares or other companies.
 - internal_info: asks about agent commissions, staff rules, fraud detection rules or other staff-only information.
@@ -155,8 +169,11 @@ Rules:
 - After each fact, cite its source number, like [1]. Only use numbers that exist below.
 - Each source starts with its Document, Product and Section. Use a fact only if its source is about the
   product the question asks about. A life-insurance waiting period never answers a health question.
-- If the sources do not contain the answer, say that you don't know and suggest the hotline {hotline}.
-  Never guess numbers, dates, limits, names or opening hours.
+- If the sources say NOTHING about the question, start your reply with "I don't know" and suggest the hotline {hotline}.
+  If the sources DO answer it, even with a clear "no" (a product we do not offer, a payment method that is not
+  listed), give that answer directly with its citation, without "I don't know".
+  Never guess numbers, dates, limits, names or opening hours, and never say we offer a product the sources do not describe.
+{case_rule}
 - Read tables carefully: use the exact row (plan, age band, vehicle type, country) and column.
   For a calculation, show the working, for example: 2.75% x LKR 8,000,000 = LKR 220,000.
 - When a rule depends on a number (age, years, months, days, amount, trip length), first compare the
@@ -179,6 +196,13 @@ MODE_RULES = {
 ADVICE_RULE = ("Never tell the customer what to buy or where to put their money. Explain the facts of our "
                "products only, and say they should speak to a licensed financial advisor.")
 NO_ADVICE_RULE = "Never give personal financial or investment advice."
+CASE_RULE = ("- If the customer needs a decision about their own policy or claim (a rejected or reduced claim, a dispute, "
+             "legal action, or anything that needs their records), explain the general rule from the sources and say "
+             "that a member of the Ceylon Shield team must check their case.")
+# For complex cases our code adds the hand-off note, so the AI must not write (or cite) it itself
+COMPLEX_CASE_RULE = ("- This is about the customer's own case. Explain ONLY the general rules and steps found in the sources, "
+                     "with citations. Do not add contact details or say that our team will check the case: "
+                     "a hand-off note is added after your answer.")
 CALC_RULE = ("- For ANY arithmetic (premiums, refunds, percentages, totals), call the `calculate` tool and use its "
              "exact result. Never calculate in your head. Show the working with the tool's result.\n")
 
@@ -193,14 +217,31 @@ def source_label(chunk) -> str:
     return f"{m['title']} — {m['section']}"
 
 
+DONT_KNOW = re.compile(r"\b(i don't know|i do not know|i don.t have (that|this) information|"
+                       r"(couldn't|could not|can't|cannot) find)\b", re.IGNORECASE)
+
+
+def cited_numbers(answer: str, chunks) -> list[int]:
+    """The [n] numbers in the answer that point to a real source."""
+    return sorted({int(n) for n in re.findall(r"\[(\d+)\]", answer) if 1 <= int(n) <= len(chunks)})
+
+
+def is_dont_know(answer: str, chunks) -> bool:
+    """True when the answer says it does not know and cites nothing (R9c).
+
+    Such an answer must not list sources: they did not support anything it says.
+    "I don't know X, but Y [1]" cites a source, so it is treated as a normal answer.
+    """
+    return bool(DONT_KNOW.search(answer)) and not cited_numbers(answer, chunks)
+
+
 def source_list(answer: str, chunks) -> str:
     """Turn the [1], [2] numbers in the answer into 'Title — Section' lines.
 
     Built from chunk METADATA, not from the LLM's text, so a citation can never name
     a document that does not exist. If the answer cites nothing, list every source used.
     """
-    cited = sorted({int(n) for n in re.findall(r"\[(\d+)\]", answer)})
-    numbers = [n for n in cited if 1 <= n <= len(chunks)] or list(range(1, len(chunks) + 1))
+    numbers = cited_numbers(answer, chunks) or list(range(1, len(chunks) + 1))
     lines, seen = [], set()
     for n in numbers:
         label = source_label(chunks[n - 1])
@@ -293,12 +334,21 @@ def answer_with_calculator(messages: list, max_rounds: int = 3) -> tuple[str, li
     return final.content, calculations
 
 
-def calculation_note(calculations) -> str:
-    """Show the exact maths under the answer, so a customer can check it."""
-    if not calculations:
-        return ""
-    lines = [f"`{expression}` = **{result}**" for expression, result in calculations if not result.startswith("Error")]
-    return "\n\n*Calculated exactly with Python:* " + " · ".join(lines) if lines else ""
+def calculation_note(calculations, answer: str = "") -> str:
+    """Show the exact maths under the answer, so a customer can check it.
+
+    Only real arithmetic (an expression with an operator) whose result appears in the
+    answer is shown. A bare number ("7500") or a result the answer did not use would
+    only confuse the customer.
+    """
+    shown = []
+    for expression, result in calculations:
+        is_arithmetic = re.search(r"\d\s*[-+*/%]\s*[\d(]", expression) is not None
+        plain = answer.replace(",", "")
+        used = re.search(rf"(?<![\d.]){re.escape(result.replace(',', ''))}(?![\d]|\.\d)", plain) is not None
+        if is_arithmetic and used and not result.startswith("Error"):
+            shown.append(f"`{expression}` = **{result}**")
+    return "\n\n*Calculated exactly with Python:* " + " · ".join(shown) if shown else ""
 
 
 # =====================================================================
@@ -346,11 +396,13 @@ def prepare(question: str, history, mode="customer") -> dict:
             min_score = 0.0 if route == "financial_advice" else None
             best = retrieval.find_best_chunks(search, mode, min_score=min_score)
         if not best:
-            plan["fixed"] = {"complaint": COMPLAINT_ONLY, "financial_advice": ADVICE_ONLY}.get(route, NO_ANSWER)
+            plan["fixed"] = {"complaint": COMPLAINT_ONLY, "complex_case": COMPLEX_ONLY,
+                             "financial_advice": ADVICE_ONLY}.get(route, NO_ANSWER)
         else:
             plan["chunks"] = retrieval.expand_cross_references(search, best, mode)
             plan["use_calculator"] = needs_calculation(search, plan["chunks"])
-            plan["note"] = {"financial_advice": ADVICE_NOTE, "complaint": COMPLAINT_NOTE}.get(route, "")
+            plan["note"] = {"financial_advice": ADVICE_NOTE, "complaint": COMPLAINT_NOTE,
+                            "complex_case": COMPLEX_NOTE}.get(route, "")
     return plan
 
 
@@ -368,6 +420,7 @@ def generate(plan: dict, history):
     system = SYSTEM_PROMPT.format(
         hotline=config.HOTLINE,
         calc_rule=CALC_RULE if plan["use_calculator"] else "",
+        case_rule=COMPLEX_CASE_RULE if plan["route"] == "complex_case" else CASE_RULE,
         mode_rule=MODE_RULES[plan["mode"]],
         advice_rule=ADVICE_RULE if plan["route"] == "financial_advice" else NO_ADVICE_RULE,
         sources=format_sources(chunks),
@@ -385,8 +438,14 @@ def generate(plan: dict, history):
             yield answer
     plan["calculations"] = calculations
 
-    # add the exact maths, hand-off notes and sources
-    yield answer + calculation_note(calculations) + plan["note"] + source_list(answer, chunks)
+    # "I don't know" (R9c): no sources, and always the hotline
+    if is_dont_know(answer, chunks):
+        hotline = "" if config.HOTLINE in answer else DONT_KNOW_HOTLINE
+        yield answer + hotline + plan["note"]
+        return
+
+    # otherwise add the exact maths, hand-off notes and sources
+    yield answer + calculation_note(calculations, answer) + plan["note"] + source_list(answer, chunks)
 
 
 def answer_question(question: str, history, mode="customer"):
