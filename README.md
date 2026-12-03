@@ -277,6 +277,17 @@ exam hybrid search was already perfect, leaving no room to improve the order.
 
 The full analysis is in `notebooks/3_evaluation.ipynb`, Section 9. Summary tables are in `results/`.
 
+### Testing and robustness (Notebook 4)
+
+| Check | Result |
+|---|---|
+| **Unit tests** (`uv run pytest`): chunking, filters, calculator safety, citations, "I don't know", feedback, metrics | **33 / 33 pass** in under a second, no API key needed |
+| **Stress tests**: 20 of our own cases (4 multi-turn conversations, "I don't know", hand-offs, prompt injection, Staff mode) | **20 / 20 pass**; no internal or superseded chunk reached the LLM in any case |
+| **Repeatability**: the exam run 3 times | ShieldBot: **4.88** average (4.80–4.95), 20/20 and 100% guardrails **every run**. Baseline: 4.40 (4.35–4.50), leaked internal and superseded text in 2 questions **every run** |
+| **Latency** (laptop CPU) | Median **1.2 s** for fixed replies, **5.6 s** for searched answers (3 LLM calls + search + reranker) |
+
+The stress tests found one real bug (the "I don't know" detector missed the curly apostrophe `don’t`), which is now fixed and guarded by a unit test.
+
 ---
 
 ## 7. Project structure
@@ -298,6 +309,7 @@ shieldbot/
 ├── storage/                     Chroma builds + index_info.json   (not committed)
 ├── logs/                        feedback.jsonl                    (not committed)
 ├── data/                        course material                   (not committed)
+├── tests/                       33 pytest unit tests (run offline)
 ├── .env.example                 settings template
 ├── pyproject.toml · uv.lock · .python-version · requirements.txt
 └── README.md
