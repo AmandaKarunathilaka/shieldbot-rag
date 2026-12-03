@@ -100,7 +100,10 @@ flowchart TD
 
 The mode filter runs **inside** both searches, so a superseded or internal chunk never reaches the reranker or the LLM.
 The model cannot leak text it never received.
-
+**Why the question is rewritten before the guardrail check.** The brief's suggested order is guardrail → rewrite,
+but ShieldBot rewrites first. A follow-up such as *"What about the Platinum plan?"* has no product in it, so on its
+own it looks out of scope and would be refused. Only the rewritten question (*"What is the annual Health Shield Plus
+Platinum premium for a 35-year-old?"*) can be judged correctly.
 ---
 
 ## 3. Features and requirements

@@ -29,3 +29,6 @@ gradio>=6.32.0
 
 # Notebook kernel (needed to run the .ipynb files)
 ipykernel>=7.4.0
+
+# The project's own code (src/shieldbot), so the notebooks can "import shieldbot"
+-e .

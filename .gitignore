@@ -9,6 +9,8 @@ __pycache__/
 
 # Copyrighted course material (Noob Dev) - never upload
 data/
+data/ceylon_shield_knowledge_base/
+data/shieldbot_evaluation_set.csv
 
 # Generated files
 storage/*
