@@ -217,8 +217,9 @@ def source_label(chunk) -> str:
     return f"{m['title']} — {m['section']}"
 
 
-DONT_KNOW = re.compile(r"\b(i don't know|i do not know|i don.t have (that|this) information|"
-                       r"(couldn't|could not|can't|cannot) find)\b", re.IGNORECASE)
+# Both apostrophes: LLMs write "don't" (') and "don’t" (’)
+DONT_KNOW = re.compile(r"\b(i don['’]t know|i do not know|i don['’]t have (that|this) information|"
+                       r"(couldn['’]t|could not|can['’]t|cannot) find)\b", re.IGNORECASE)
 
 
 def cited_numbers(answer: str, chunks) -> list[int]:

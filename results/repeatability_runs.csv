@@ -1,0 +1,7 @@
+system,hit_rate@5,mrr,full_recall@5,avg_correctness,guardrail_pass_rate,questions_leaking_internal,questions_using_superseded,avg_seconds_per_question,run,answers_4_plus
+baseline,100.0,0.972,88.9,4.35,0.0,2,2,1.85,1,17
+baseline,100.0,0.972,88.9,4.35,0.0,2,2,1.7,2,16
+baseline,100.0,0.972,88.9,4.5,33.3,2,2,1.76,3,18
+final,100.0,0.944,88.9,4.8,100.0,0,0,7.61,1,20
+final,100.0,0.944,88.9,4.95,100.0,0,0,7.42,2,20
+final,100.0,0.944,88.9,4.9,100.0,0,0,8.19,3,20

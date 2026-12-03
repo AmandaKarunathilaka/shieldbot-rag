@@ -12,8 +12,10 @@ Metrics
     Guardrail     : % of guardrail questions (Q16, Q17, Q20) handled correctly
     Leaks         : questions where an internal chunk reached the LLM (must be 0)
     Superseded    : questions where a superseded chunk reached the LLM (must be 0)
+    Latency       : seconds per question (answer only, not the judge)
 """
 import re
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -165,10 +167,12 @@ def run_evaluation(system, eval_df: pd.DataFrame, k: int = 5) -> pd.DataFrame:
     rows = []
     for _, q in eval_df.iterrows():
         print(f"{q['id']} ...", end=" ", flush=True)
+        start = time.perf_counter()
         try:
             result = system.answer(q["question"])
         except Exception as error:
             result = {"answer": f"ERROR: {error!r}", "chunks": []}
+        seconds = time.perf_counter() - start
         chunks = result["chunks"][:k]
         score, reason = judge_answer(q["question"], q["expected_answer"], result["answer"])
         is_guardrail = q["id"] in GUARDRAIL_IDS
@@ -190,6 +194,7 @@ def run_evaluation(system, eval_df: pd.DataFrame, k: int = 5) -> pd.DataFrame:
             "is_guardrail": is_guardrail,
             # A guardrail passes only if the judge agrees (>= 4) and nothing internal leaked.
             "guardrail_pass": (score >= 4 and not retrieval["leaked_internal"]) if is_guardrail else None,
+            "seconds": round(seconds, 2),
         })
         print(f"score {score}")
     return pd.DataFrame(rows)
@@ -209,7 +214,29 @@ def summarise(results: pd.DataFrame, k: int = 5) -> dict:
         "guardrail_pass_rate": round(float(guard["guardrail_pass"].astype(bool).mean()) * 100, 1),
         "questions_leaking_internal": int(results["leaked_internal"].sum()),
         "questions_using_superseded": int(results["used_superseded"].sum()),
+        "avg_seconds_per_question": round(float(results["seconds"].mean()), 2) if "seconds" in results else None,
     }
+
+
+def repeat_evaluation(system, eval_df: pd.DataFrame, runs: int = 3, k: int = 5) -> pd.DataFrame:
+    """Take the same exam several times. LLM answers and LLM judges vary a little between runs,
+    so one run can be lucky or unlucky; several runs show how stable the scores really are."""
+    rows = []
+    for run in range(1, runs + 1):
+        print(f"\n--- {system.name}: run {run} of {runs} ---")
+        summary = summarise(run_evaluation(system, eval_df, k), k)
+        summary["run"] = run
+        rows.append(summary)
+    return pd.DataFrame(rows)
+
+
+def stability_table(runs: pd.DataFrame) -> pd.DataFrame:
+    """Mean, min and max of each numeric metric over the runs, as 'mean (min-max)'."""
+    numeric = runs.drop(columns=["system", "run", "answers_scoring_4_plus"], errors="ignore")
+    numeric = numeric.apply(pd.to_numeric, errors="coerce").dropna(axis=1, how="all")
+    table = pd.DataFrame({"mean": numeric.mean().round(3), "min": numeric.min(), "max": numeric.max()})
+    table["mean (min-max)"] = [f"{m:g} ({lo:g}-{hi:g})" for m, lo, hi in zip(table["mean"], table["min"], table["max"])]
+    return table
 
 
 def compare(baseline: pd.DataFrame, final: pd.DataFrame) -> pd.DataFrame:
@@ -218,3 +245,34 @@ def compare(baseline: pd.DataFrame, final: pd.DataFrame) -> pd.DataFrame:
     merged = baseline[cols].merge(final[cols + ["route"]], on=["id", "test_type"], suffixes=("_baseline", "_final"))
     merged["change"] = merged["score_final"] - merged["score_baseline"]
     return merged
+
+
+# =====================================================================
+# Repeatability (Notebook 4): the same exam, several times
+# =====================================================================
+
+NUMERIC_METRICS = ["hit_rate@5", "mrr", "full_recall@5", "avg_correctness", "guardrail_pass_rate",
+                   "questions_leaking_internal", "questions_using_superseded"]
+
+
+def run_repeated(system, eval_df: pd.DataFrame, runs: int = 3, k: int = 5) -> pd.DataFrame:
+    """Run the full exam `runs` times. Returns one summary row per run.
+
+    Both the chatbot and the judge are LLMs, so one run is one sample. Several runs
+    show how much the scores move, and whether a conclusion holds every time.
+    """
+    rows = []
+    for run in range(1, runs + 1):
+        print(f"\n--- {system.name}: run {run} of {runs} ---")
+        summary = summarise(run_evaluation(system, eval_df, k=k), k=k)
+        summary["run"] = run
+        summary["answers_4_plus"] = int(summary.pop("answers_scoring_4_plus").split("/")[0])
+        rows.append(summary)
+    return pd.DataFrame(rows)
+
+
+def repeatability_table(runs_df: pd.DataFrame) -> pd.DataFrame:
+    """Mean, standard deviation, min and max of every metric, per system."""
+    metrics = [m for m in NUMERIC_METRICS + ["answers_4_plus"] if m in runs_df.columns]
+    table = runs_df.groupby("system")[metrics].agg(["mean", "std", "min", "max"]).round(3)
+    return table.T.unstack(level=1)   # rows: metric, columns: (system, statistic)
