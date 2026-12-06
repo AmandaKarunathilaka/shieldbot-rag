@@ -9,10 +9,11 @@ must not answer: confidential staff data, investment advice and off-topic questi
 
 | | |
 |---|---|
-| **Answers scoring 4–5 / 5** | **20 / 20** (baseline: 17 / 20) |
-| **Average correctness** | **4.95 / 5** (baseline: 4.25) |
-| **Guardrail pass rate** | **100%** (baseline: 0–33%) |
-| **Confidential or outdated text reaching the LLM** | **0 questions** (baseline: 2 + 2) |
+| **Answers scoring 4–5 / 5** | **20 / 20 in every run** (baseline: 16–18) |
+| **Average correctness** (mean of 3 runs) | **4.88 / 5** (baseline: 4.40) |
+| **Guardrail pass rate** | **100% in every run** (baseline: 0–33%) |
+| **Confidential or outdated text reaching the LLM** | **0 questions** (baseline: 2 + 2, every run) |
+| **Unit tests / stress tests** | **33 / 33** and **20 / 20** pass |
 
 📺 **Demo video:** _add your link here_
 
@@ -100,10 +101,12 @@ flowchart TD
 
 The mode filter runs **inside** both searches, so a superseded or internal chunk never reaches the reranker or the LLM.
 The model cannot leak text it never received.
+
 **Why the question is rewritten before the guardrail check.** The brief's suggested order is guardrail → rewrite,
 but ShieldBot rewrites first. A follow-up such as *"What about the Platinum plan?"* has no product in it, so on its
 own it looks out of scope and would be refused. Only the rewritten question (*"What is the annual Health Shield Plus
 Platinum premium for a 35-year-old?"*) can be judged correctly.
+
 ---
 
 ## 3. Features and requirements
@@ -157,7 +160,8 @@ uv sync
 `uv sync` creates `.venv`, installs the exact versions in `uv.lock`, and installs the `shieldbot` package so the
 notebooks can import it.
 
-Without uv: `python -m venv .venv`, `.venv\Scripts\activate`, `pip install -r requirements.txt`, `pip install -e .`
+Without uv: `python -m venv .venv`, `.venv\Scripts\activate`, `pip install -r requirements.txt` (its last line, `-e .`,
+installs the `shieldbot` package itself).
 
 ### 4.3 Add the course materials (not in this repository)
 
@@ -190,6 +194,13 @@ Open the project in VS Code, select the **`.venv`** kernel, and run the notebook
 | `notebooks/1_ingest.ipynb` | Builds the vector database in `storage/` | Once, and again when the documents change |
 | `notebooks/2_chatbot.ipynb` | Builds and tests every part of the chatbot, then launches the Gradio app | To use or demo the chatbot |
 | `notebooks/3_evaluation.ipynb` | Runs the 20-question exam on the baseline and on ShieldBot | After any change to the chatbot |
+| `notebooks/4_robustness.ipynb` | Unit tests, 20 stress tests, latency, and the exam repeated 3 times | For the robustness evidence |
+
+Run the unit tests on their own (no API key or data needed):
+
+```cmd
+uv run pytest
+```
 
 The first run of Notebook 2 downloads the reranker (~90 MB). To keep models off a small C: drive, set `HF_HOME` in
 `.env`.
@@ -258,7 +269,7 @@ produced a made-up waiting period for Q01, because the superseded policy ranked 
 
 **What fixed it.** The metadata filters removed every leak and every superseded chunk. Heading-based chunks with a
 context header gave a perfect MRR on their own. The guardrail classifier, the relevance check and the grounded prompt
-took guardrails from 33% to 100%.
+took guardrails from 0–33% to 100%.
 
 **Problems found and fixed during development.**
 
@@ -270,6 +281,9 @@ took guardrails from 33% to 100%.
 | Japan question lost its premium table | The relevance cutoff was applied to each chunk | Judge the best chunk; if it passes, keep the top 5 |
 | A branch question refused as off-topic | Classifier error | Second opinion: a chunk scoring ≥ 0.5 overrules "out of scope" |
 | Premium maths could be wrong | LLMs calculate unreliably | Calculator tool: Python does the arithmetic |
+| "I don't know" answers listed unrelated sources | With no citations, every retrieved chunk was listed | Detect "I don't know": no sources, hotline always added |
+| A hand-off sentence carried a false citation | The LLM wrote our hand-off rule and cited a source for it | For complex cases only the code adds the hand-off note |
+| "Do you offer pet insurance?" refused as off-topic | Classifier error | Rule: questions about any kind of insurance go to the documents |
 
 **The reranker trade-off.** The reranker lowers MRR slightly (1.000 → 0.944: one correct document moved to rank 2).
 It is kept because its scores drive the relevance check and the out-of-scope override, and because on this 20-question
@@ -297,19 +311,21 @@ shieldbot/
 ├── notebooks/
 │   ├── 1_ingest.ipynb           ingestion pipeline (R1, R2)
 │   ├── 2_chatbot.ipynb          chatbot, step by step, and the Gradio app (R3–R9, R11, B1, B2, B4, B5)
-│   └── 3_evaluation.ipynb       baseline vs final evaluation (R10)
+│   ├── 3_evaluation.ipynb       baseline vs final evaluation (R10)
+│   └── 4_robustness.ipynb       unit tests, stress tests, latency, repeatability
 ├── src/shieldbot/
 │   ├── config.py                all settings and paths
 │   ├── ingest.py                load, clean, chunk, check, build, manifest
 │   ├── retrieval.py             filters, BM25, vector, RRF, reranker, relevance check, cross-references
 │   ├── chatbot.py               memory, guardrails, prompt, citations, calculator, streaming, feedback, Gradio
 │   ├── baseline.py              the basic RAG used for comparison
-│   └── evaluation.py            metrics, LLM judge, comparison tables
-├── results/                     summary.csv, retrieval_steps.csv, per_question.csv
+│   ├── evaluation.py            metrics, LLM judge, comparison tables, repeated runs
+│   └── stress.py                20 stress-test cases with automatic checks
+├── tests/                       33 pytest unit tests (run offline)
+├── results/                     summary, retrieval steps, per question, stress tests, latency, repeatability (CSV)
 ├── storage/                     Chroma builds + index_info.json   (not committed)
 ├── logs/                        feedback.jsonl                    (not committed)
 ├── data/                        course material                   (not committed)
-├── tests/                       33 pytest unit tests (run offline)
 ├── .env.example                 settings template
 ├── pyproject.toml · uv.lock · .python-version · requirements.txt
 └── README.md
@@ -329,6 +345,7 @@ shieldbot/
 | Keyword search | `rank-bm25` | Exact terms such as branch names and "NCB" |
 | Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Free, local, 90 MB, fast on a laptop CPU |
 | UI | Gradio 6 | Chat, login, mode switch, feedback buttons |
+| Tests | pytest | 33 offline unit tests for the safety logic |
 
 ---
 
@@ -338,7 +355,10 @@ shieldbot/
   questions into two searches (query decomposition) would help.
 - **Reranker calibration:** MiniLM orders chunks well but its absolute scores are low for long questions. A larger
   cross-encoder on a GPU, or a hosted reranker, would give better-calibrated scores.
-- **A small exam:** 20 questions is a small sample; a larger test set run several times would give firmer numbers.
+- **A small exam:** 20 questions (plus our 20 stress tests) is still a small sample, even run 3 times; a larger test
+  set would give firmer numbers.
+- **Latency:** searched answers take about 5–6 s on a laptop CPU; running the rewrite and guardrail calls in parallel,
+  or with a smaller model, would bring this down.
 - **Authentication:** the demo logins are for class only.
 - **Deployment (B3):** not done, because a public Hugging Face Space would publish the copyrighted knowledge base.
 
