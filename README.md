@@ -15,7 +15,7 @@ must not answer: confidential staff data, investment advice and off-topic questi
 | **Confidential or outdated text reaching the LLM** | **0 questions** (baseline: 2 + 2, every run) |
 | **Unit tests / stress tests** | **33 / 33** and **20 / 20** pass |
 
-📺 **Demo video:** _add your link here_
+📺 **Demo video:** [Watch the 15-minute demo](https://drive.google.com/file/d/104JlD7KfjCLwSLjrXEVoavFOsqcelhML/view?usp=sharing)
 
 ---
 
@@ -152,8 +152,8 @@ Close and reopen cmd, then check with `uv --version`.
 ### 4.2 Get the code and install the packages
 
 ```cmd
-git clone https://github.com/<your-username>/shieldbot.git
-cd shieldbot
+git clone https://github.com/AmandaKarunathilaka/shieldbot-rag
+cd shieldbot-rag
 uv sync
 ```
 
